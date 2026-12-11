@@ -289,7 +289,7 @@ def test_replay_of_a_shuffled_volume_run_with_volume_limits_is_byte_identical(tm
 
 
 def test_a_summary_without_a_size_mode_is_refused_with_the_exact_missing_key_message(tmp_path):
-    """A pre-change summary is refused with the missing-key message and no hint about the value to add."""
+    """A summary without a size mode is refused with the missing-key message and no hint about the value to add."""
     outputs.write_outputs(make_result(), tmp_path / "run.csv")
     summary_path = tmp_path / "run_summary.txt"
     edit_block(summary_path, drop_key("size_mode"))

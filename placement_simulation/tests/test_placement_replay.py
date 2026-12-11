@@ -1,12 +1,13 @@
 # This file checks replaying a saved placement run from its summary. A run is
 # placed and saved, then replayed, and the replayed placements text must equal
 # the saved placements file byte for byte, for a CSV input and a generator
-# input, in random and in centre placement, in both size modes. It also checks
-# every refusal: a
-# changed CSV (refused before any coverage line), a generator result edited
-# after it was placed, a moved CSV that is given by path, an extra settings
-# key, an edited mode, an unknown input kind, and the one warning per library
-# when the summary records other library versions. Runs use 20 particles.
+# input, in random and in centre placement; a generator input is also replayed
+# in volume size mode. It also checks every refusal: a changed CSV (refused
+# before any coverage line), a generator result edited after it was placed, a
+# generator summary without a size mode, a moved CSV that is given by path, an
+# extra settings key, an edited mode, an unknown input kind, and the one
+# warning per library when the summary records other library versions. Runs
+# use 20 particles.
 
 import dataclasses
 import json

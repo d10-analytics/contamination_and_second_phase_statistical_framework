@@ -605,8 +605,8 @@ def test_a_volume_run_writes_the_api_bytes_and_records_the_mode(tmp_path, capsys
     assert outputs.read_summary(summary_of(csv_path)).size_mode == "volume"
 
 
-def test_a_pre_change_summary_without_a_size_mode_is_refused(tmp_path, capsys):
-    """A summary written before the size mode existed exits 1, names size_mode and leaves the folder as it was."""
+def test_a_summary_without_a_size_mode_is_refused(tmp_path, capsys):
+    """A summary without a size mode exits 1, names size_mode and leaves the folder as it was."""
     original = write_run(tmp_path, capsys, "original", ["--seed", "3"])
     summary_path = summary_of(original)
     drop_block_key(summary_path, "size_mode")
