@@ -26,6 +26,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parent.parent.parent
 THIS_TEST_NAME = "test_the_command_line_tests_collect_and_run_without_a_real_tkinter"
 BEGIN_MARKER = "--- BEGIN REPRODUCTION PARAMETERS ---"
 END_MARKER = "--- END REPRODUCTION PARAMETERS ---"
+ERROR_LINE_START = "python -m synthetic_data_generation: error:"
 
 SIMPLE_TEXT = '[{"class": "A", "distribution": "gaussian", "N": 4, "mean": 50, "stdev": 3}]'
 MIXED_ENTRIES = [
@@ -91,9 +92,10 @@ def run_main(arguments, capsys):
 
 
 def write_run(tmp_path, capsys, name, extra_arguments):
-    """Run the mixed entries with the given extra flags and return the CSV path."""
+    """Run the mixed entries with diameter mode, the given extra flags, and return the CSV path."""
     csv_path = tmp_path / f"{name}.csv"
-    code, _ = run_main(["--input-json", mixed_text(), "--output", str(csv_path)] + extra_arguments, capsys)
+    arguments = ["--input-json", mixed_text(), "--size-mode", "diameter", "--output", str(csv_path)]
+    code, _ = run_main(arguments + extra_arguments, capsys)
     assert code == 0
     return csv_path
 
@@ -103,15 +105,42 @@ def summary_of(csv_path):
     return csv_path.with_name(csv_path.stem + "_summary.txt")
 
 
-def edit_block(summary_path, changes):
-    """Rewrite the reproduction block of a summary with the given key changes."""
+def usage_error_line(error_text):
+    """Return the one argparse error line of a usage failure, ignoring the usage text above it."""
+    lines = [line for line in error_text.split("\n") if line.startswith(ERROR_LINE_START)]
+    assert len(lines) == 1, error_text
+    return lines[0]
+
+
+def rewrite_block(summary_path, change):
+    """Rewrite the reproduction block of a summary after the change function edited the loaded block."""
     lines = summary_path.read_text(encoding="utf-8").split("\n")
     begin = lines.index(BEGIN_MARKER)
     end = lines.index(END_MARKER)
     block = json.loads("\n".join(lines[begin + 1 : end]))
-    block.update(changes)
+    change(block)
     lines[begin + 1 : end] = [json.dumps(block)]
     summary_path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def edit_block(summary_path, changes):
+    """Rewrite the reproduction block of a summary with the given key changes."""
+
+    def apply(block):
+        """Apply the key changes."""
+        block.update(changes)
+
+    rewrite_block(summary_path, apply)
+
+
+def drop_block_key(summary_path, key):
+    """Rewrite the reproduction block of a summary without the named key."""
+
+    def remove(block):
+        """Remove the key."""
+        del block[key]
+
+    rewrite_block(summary_path, remove)
 
 
 class StubRoot:
@@ -156,10 +185,10 @@ def test_text_list_and_file_entries_give_equal_rows(tmp_path):
     """JSON text, the equal list and read_entries output give the same rows for one seed."""
     entries_file = tmp_path / "entries.json"
     entries_file.write_text(mixed_text(), encoding="utf-8")
-    from_text = synthetic_data_generation.generate_dataset(mixed_text(), seed=5)
-    from_list = synthetic_data_generation.generate_dataset(MIXED_ENTRIES, seed=5)
+    from_text = synthetic_data_generation.generate_dataset(mixed_text(), size_mode="diameter", seed=5)
+    from_list = synthetic_data_generation.generate_dataset(MIXED_ENTRIES, size_mode="diameter", seed=5)
     from_file = synthetic_data_generation.generate_dataset(
-        synthetic_data_generation.read_entries(entries_file), seed=5
+        synthetic_data_generation.read_entries(entries_file), size_mode="diameter", seed=5
     )
     assert from_text.rows == from_list.rows == from_file.rows
 
@@ -168,9 +197,9 @@ def test_an_invalid_list_and_its_text_are_rejected_with_the_same_message():
     """The list and text forms of one bad entry list raise the same message."""
     bad = [{"class": "A", "distribution": "gaussian", "N": 0, "mean": 50, "stdev": 3}]
     with pytest.raises(ValueError) as from_list:
-        synthetic_data_generation.generate_dataset(bad)
+        synthetic_data_generation.generate_dataset(bad, size_mode="diameter")
     with pytest.raises(ValueError) as from_text:
-        synthetic_data_generation.generate_dataset(json.dumps(bad))
+        synthetic_data_generation.generate_dataset(json.dumps(bad), size_mode="diameter")
     assert str(from_list.value) == str(from_text.value)
 
 
@@ -200,13 +229,15 @@ def test_replay_of_a_run_without_a_seed_is_byte_identical(tmp_path, capsys):
 
 
 def test_every_generation_flag_is_rejected_with_from_summary(tmp_path, capsys):
-    """Each generation flag, even at its default or a falsy value, stops a replay and writes nothing."""
+    """Each generation flag, either size mode included, stops a replay with exit 2 and writes nothing."""
     original = write_run(tmp_path, capsys, "original", ["--seed", "3"])
     summary_path = summary_of(original)
     files_before = folder_names(tmp_path)
     flag_sets = [
         ["--input-json", SIMPLE_TEXT],
         ["--input-file", str(original)],
+        ["--size-mode", "diameter"],
+        ["--size-mode", "volume"],
         ["--seed", "0"],
         ["--max-attempts", "100000"],
         ["--threshold-lower", "0"],
@@ -216,7 +247,7 @@ def test_every_generation_flag_is_rejected_with_from_summary(tmp_path, capsys):
     for flags in flag_sets:
         replay = tmp_path / "replay.csv"
         code, error_text = run_main(["--from-summary", str(summary_path), "--output", str(replay)] + flags, capsys)
-        assert code != 0, flags
+        assert code == 2, flags
         assert error_text != "", flags
         assert folder_names(tmp_path) == files_before, flags
 
@@ -286,8 +317,9 @@ def test_input_json_and_input_file_write_identical_csvs(tmp_path, capsys):
     entries_file.write_text(mixed_text(), encoding="utf-8")
     from_text = tmp_path / "from_text.csv"
     from_file = tmp_path / "from_file.csv"
-    assert run_main(["--input-json", mixed_text(), "--seed", "2", "--output", str(from_text)], capsys)[0] == 0
-    assert run_main(["--input-file", str(entries_file), "--seed", "2", "--output", str(from_file)], capsys)[0] == 0
+    common = ["--size-mode", "diameter", "--seed", "2"]
+    assert run_main(["--input-json", mixed_text(), "--output", str(from_text)] + common, capsys)[0] == 0
+    assert run_main(["--input-file", str(entries_file), "--output", str(from_file)] + common, capsys)[0] == 0
     assert from_text.read_bytes() == from_file.read_bytes()
     file_summary = summary_of(from_file).read_text(encoding="utf-8")
     assert "Inputs: " + repr(str(entries_file.resolve())) in file_summary
@@ -300,7 +332,8 @@ def test_an_entry_file_named_text_or_list_shows_its_path(tmp_path, capsys, monke
     for name in ("text", "list"):
         Path(name).write_text(SIMPLE_TEXT, encoding="utf-8")
         csv_name = f"{name}_run.csv"
-        assert run_main(["--input-file", name, "--seed", "1", "--output", csv_name], capsys)[0] == 0
+        arguments = ["--input-file", name, "--size-mode", "diameter", "--seed", "1", "--output", csv_name]
+        assert run_main(arguments, capsys)[0] == 0
         summary = Path(f"{name}_run_summary.txt").read_text(encoding="utf-8")
         assert "Inputs: " + repr(str((tmp_path / name).resolve())) in summary
         assert "entries given as" not in summary
@@ -327,6 +360,7 @@ def test_exactly_one_input_form_is_required(tmp_path, capsys):
 def test_the_parser_leaves_omitted_generation_flags_as_none():
     """Omitted generation flags stay None, so the parser spells no default value."""
     args = cli.build_parser().parse_args(["--input-json", SIMPLE_TEXT])
+    assert args.size_mode is None
     assert args.seed is None
     assert args.max_attempts is None
     assert args.threshold_lower is None
@@ -338,8 +372,10 @@ def test_the_parser_leaves_omitted_generation_flags_as_none():
 def test_a_run_without_settings_records_the_dataset_defaults(tmp_path, capsys):
     """Omitted settings are recorded as 100,000 attempts, no shuffle and no thresholds."""
     csv_path = tmp_path / "run.csv"
-    assert run_main(["--input-json", SIMPLE_TEXT, "--seed", "1", "--output", str(csv_path)], capsys)[0] == 0
+    arguments = ["--input-json", SIMPLE_TEXT, "--size-mode", "diameter", "--seed", "1", "--output", str(csv_path)]
+    assert run_main(arguments, capsys)[0] == 0
     parameters = outputs.read_summary(summary_of(csv_path))
+    assert parameters.size_mode == "diameter"
     assert parameters.max_attempts == 100_000
     assert parameters.max_attempts == dataset.DEFAULT_MAX_ATTEMPTS
     assert parameters.shuffle is False
@@ -355,8 +391,11 @@ def test_invalid_seed_and_max_attempts_give_the_generate_dataset_message(tmp_pat
     ]
     for flags, api_seed, api_max_attempts in cases:
         with pytest.raises(ValueError) as api_error:
-            synthetic_data_generation.generate_dataset(SIMPLE_TEXT, seed=api_seed, max_attempts=api_max_attempts)
-        code, error_text = run_main(["--input-json", SIMPLE_TEXT, "--output", str(tmp_path / "x.csv")] + flags, capsys)
+            synthetic_data_generation.generate_dataset(
+                SIMPLE_TEXT, size_mode="diameter", seed=api_seed, max_attempts=api_max_attempts
+            )
+        arguments = ["--input-json", SIMPLE_TEXT, "--size-mode", "diameter", "--output", str(tmp_path / "x.csv")]
+        code, error_text = run_main(arguments + flags, capsys)
         assert code != 0
         assert str(api_error.value) in error_text
     assert folder_names(tmp_path) == []
@@ -365,12 +404,13 @@ def test_invalid_seed_and_max_attempts_give_the_generate_dataset_message(tmp_pat
 def test_a_run_without_a_seed_prints_the_chosen_seed(tmp_path, capsys):
     """The seed chosen for a seedless run appears on stderr and equals the summary's seed."""
     csv_path = tmp_path / "run.csv"
-    code, error_text = run_main(["--input-json", SIMPLE_TEXT, "--output", str(csv_path)], capsys)
+    common = ["--input-json", SIMPLE_TEXT, "--size-mode", "diameter"]
+    code, error_text = run_main(common + ["--output", str(csv_path)], capsys)
     assert code == 0
     recorded = outputs.read_summary(summary_of(csv_path)).seed
     assert f"seed used: {recorded}" in error_text
     seeded = tmp_path / "seeded.csv"
-    code, error_text = run_main(["--input-json", SIMPLE_TEXT, "--seed", "4", "--output", str(seeded)], capsys)
+    code, error_text = run_main(common + ["--seed", "4", "--output", str(seeded)], capsys)
     assert code == 0
     assert "seed used" not in error_text
 
@@ -378,7 +418,7 @@ def test_a_run_without_a_seed_prints_the_chosen_seed(tmp_path, capsys):
 def test_the_python_interface_prints_nothing(capsys):
     """generate_dataset never prints the seed it chooses."""
     capsys.readouterr()
-    synthetic_data_generation.generate_dataset(SIMPLE_TEXT)
+    synthetic_data_generation.generate_dataset(SIMPLE_TEXT, size_mode="diameter")
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == ""
@@ -387,13 +427,15 @@ def test_the_python_interface_prints_nothing(capsys):
 def test_invalid_input_and_a_sampling_failure_exit_non_zero(tmp_path, capsys):
     """Bad entries and an unreachable window each print one error message and exit 1."""
     output = str(tmp_path / "x.csv")
-    code, error_text = run_main(["--input-json", "[", "--output", output], capsys)
+    code, error_text = run_main(["--input-json", "[", "--size-mode", "diameter", "--output", output], capsys)
     assert code == 1
     assert error_text.startswith("error:")
-    code, error_text = run_main(["--input-file", str(tmp_path / "missing.json"), "--output", output], capsys)
+    arguments = ["--input-file", str(tmp_path / "missing.json"), "--size-mode", "diameter", "--output", output]
+    code, error_text = run_main(arguments, capsys)
     assert code == 1
     assert "missing.json" in error_text
-    code, error_text = run_main(["--input-json", IMPOSSIBLE_TEXT, "--output", output] + IMPOSSIBLE_ARGUMENTS, capsys)
+    arguments = ["--input-json", IMPOSSIBLE_TEXT, "--size-mode", "diameter", "--output", output]
+    code, error_text = run_main(arguments + IMPOSSIBLE_ARGUMENTS, capsys)
     assert code == 1
     assert "attempts" in error_text
     assert folder_names(tmp_path) == []
@@ -404,12 +446,18 @@ def test_python_dash_m_runs_the_generator_from_the_repository_root(tmp_path):
     entries_file = tmp_path / "entries.json"
     entries_file.write_text(SIMPLE_TEXT, encoding="utf-8")
     csv_path = tmp_path / "out.csv"
-    completed = subprocess.run(
-        [sys.executable, "-m", "synthetic_data_generation", "--input-file", str(entries_file), "--output", str(csv_path)],
-        cwd=REPOSITORY_ROOT,
-        capture_output=True,
-        text=True,
-    )
+    command = [
+        sys.executable,
+        "-m",
+        "synthetic_data_generation",
+        "--input-file",
+        str(entries_file),
+        "--size-mode",
+        "diameter",
+        "--output",
+        str(csv_path),
+    ]
+    completed = subprocess.run(command, cwd=REPOSITORY_ROOT, capture_output=True, text=True)
     assert completed.returncode == 0, completed.stderr
     assert csv_path.exists()
     assert summary_of(csv_path).exists()
@@ -417,12 +465,18 @@ def test_python_dash_m_runs_the_generator_from_the_repository_root(tmp_path):
 
 def test_a_failing_run_through_python_dash_m_returns_a_non_zero_code(tmp_path):
     """The module entry point exits with the command line's failure code."""
-    completed = subprocess.run(
-        [sys.executable, "-m", "synthetic_data_generation", "--input-json", "[", "--output", str(tmp_path / "o.csv")],
-        cwd=REPOSITORY_ROOT,
-        capture_output=True,
-        text=True,
-    )
+    command = [
+        sys.executable,
+        "-m",
+        "synthetic_data_generation",
+        "--input-json",
+        "[",
+        "--size-mode",
+        "diameter",
+        "--output",
+        str(tmp_path / "o.csv"),
+    ]
+    completed = subprocess.run(command, cwd=REPOSITORY_ROOT, capture_output=True, text=True)
     assert completed.returncode == 1
     assert "error:" in completed.stderr
 
@@ -432,7 +486,8 @@ def test_a_run_with_output_never_loads_tkinter(tmp_path):
     script = (
         "import sys\n"
         "from synthetic_data_generation import cli\n"
-        "code = cli.main(['--input-json', sys.argv[1], '--output', sys.argv[2]])\n"
+        "args = ['--input-json', sys.argv[1], '--size-mode', 'diameter', '--output', sys.argv[2]]\n"
+        "code = cli.main(args)\n"
         "loaded = 'tkinter' in sys.modules\n"
         "sys.exit(code or (5 if loaded else 0))\n"
     )
@@ -449,7 +504,8 @@ def test_blocked_tkinter_does_not_stop_a_run_with_output(tmp_path, capsys, monke
     """With tkinter imports made to fail, a run given --output still succeeds."""
     monkeypatch.setitem(sys.modules, "tkinter", None)
     monkeypatch.setitem(sys.modules, "tkinter.filedialog", None)
-    code, _ = run_main(["--input-json", SIMPLE_TEXT, "--seed", "1", "--output", str(tmp_path / "o.csv")], capsys)
+    arguments = ["--input-json", SIMPLE_TEXT, "--size-mode", "diameter", "--seed", "1"]
+    code, _ = run_main(arguments + ["--output", str(tmp_path / "o.csv")], capsys)
     assert code == 0
     assert (tmp_path / "o.csv").exists()
 
@@ -458,7 +514,7 @@ def test_the_dialog_is_asked_with_the_documented_options_and_its_path_is_used(tm
     """A returned path names both files, and the dialog gets the CSV type and no overwrite prompt."""
     chosen = tmp_path / "chosen.csv"
     calls = install_dialog(monkeypatch, str(chosen))
-    code, _ = run_main(["--input-json", SIMPLE_TEXT, "--seed", "1"], capsys)
+    code, _ = run_main(["--input-json", SIMPLE_TEXT, "--size-mode", "diameter", "--seed", "1"], capsys)
     assert code == 0
     assert len(calls) == 1
     assert calls[0]["confirmoverwrite"] is False
@@ -470,11 +526,13 @@ def test_the_dialog_is_asked_with_the_documented_options_and_its_path_is_used(tm
 def test_input_and_setting_errors_come_before_the_dialog(tmp_path, capsys, monkeypatch):
     """Malformed input and invalid settings are reported without ever opening the dialog."""
     calls = install_dialog(monkeypatch, str(tmp_path / "chosen.csv"))
+    diameter = ["--size-mode", "diameter"]
+    bad_limits = ["--input-json", SIMPLE_TEXT, "--threshold-lower", "10", "--threshold-upper", "5"]
     cases = [
-        (["--input-json", "["], "JSON"),
-        (["--input-json", SIMPLE_TEXT, "--threshold-lower", "10", "--threshold-upper", "5"], "threshold_lower"),
-        (["--input-json", SIMPLE_TEXT, "--seed", "-1"], "seed"),
-        (["--input-json", SIMPLE_TEXT, "--max-attempts", "0"], "max_attempts"),
+        (["--input-json", "["] + diameter, "JSON"),
+        (bad_limits + diameter, "threshold_lower"),
+        (["--input-json", SIMPLE_TEXT, "--seed", "-1"] + diameter, "seed"),
+        (["--input-json", SIMPLE_TEXT, "--max-attempts", "0"] + diameter, "max_attempts"),
     ]
     for arguments, expected in cases:
         code, error_text = run_main(arguments, capsys)
@@ -482,6 +540,82 @@ def test_input_and_setting_errors_come_before_the_dialog(tmp_path, capsys, monke
         assert expected in error_text, arguments
     assert calls == []
     assert folder_names(tmp_path) == []
+
+
+def test_an_input_run_without_a_size_mode_is_a_usage_error_before_the_dialog(tmp_path, capsys, monkeypatch):
+    """A missing --size-mode stops any input run with exit 2 naming the flag and both values, before the input is read."""
+    calls = install_dialog(monkeypatch, str(tmp_path / "chosen.csv"))
+    cases = [
+        ["--input-json", SIMPLE_TEXT],
+        ["--input-json", "["],
+        ["--input-file", str(tmp_path / "missing.json")],
+    ]
+    for arguments in cases:
+        code, error_text = run_main(arguments, capsys)
+        assert code == 2, arguments
+        line = usage_error_line(error_text)
+        assert "--size-mode" in line, arguments
+        assert "diameter" in line, arguments
+        assert "volume" in line, arguments
+    assert calls == []
+    assert folder_names(tmp_path) == []
+
+
+def test_an_invalid_size_mode_is_a_usage_error_naming_both_values(tmp_path, capsys, monkeypatch):
+    """A value other than diameter or volume exits 2 with the values listed, and no dialog opens."""
+    calls = install_dialog(monkeypatch, str(tmp_path / "chosen.csv"))
+    for value in ("Volume", "radius"):
+        code, error_text = run_main(["--input-json", SIMPLE_TEXT, "--size-mode", value], capsys)
+        assert code == 2, value
+        line = usage_error_line(error_text)
+        assert "--size-mode" in line, value
+        assert "diameter" in line, value
+        assert "volume" in line, value
+    assert calls == []
+    assert folder_names(tmp_path) == []
+
+
+def test_the_help_of_each_size_flag_names_both_size_modes():
+    """The help of --size-mode and of both threshold flags names diameters and volumes, so the quantity is clear."""
+    helps = {}
+    for action in cli.build_parser()._actions:
+        helps[action.dest] = action.help or ""
+    for dest in ("size_mode", "threshold_lower", "threshold_upper"):
+        assert "diameter" in helps[dest], dest
+        assert "volume" in helps[dest], dest
+
+
+def test_a_volume_run_writes_the_api_bytes_and_records_the_mode(tmp_path, capsys):
+    """--size-mode volume gives the volume-mode API's CSV bytes and a summary whose size mode reads back."""
+    csv_path = tmp_path / "volume.csv"
+    arguments = [
+        "--input-json", SIMPLE_TEXT,
+        "--size-mode", "volume",
+        "--seed", "5",
+        "--threshold-lower", "40",
+        "--threshold-upper", "60",
+        "--output", str(csv_path),
+    ]
+    code, _ = run_main(arguments, capsys)
+    assert code == 0
+    expected = dataset.generate_dataset(
+        SIMPLE_TEXT, size_mode="volume", seed=5, threshold_lower=40.0, threshold_upper=60.0
+    )
+    assert csv_path.read_bytes() == outputs.serialize_csv(expected).encode("utf-8")
+    assert outputs.read_summary(summary_of(csv_path)).size_mode == "volume"
+
+
+def test_a_pre_change_summary_without_a_size_mode_is_refused(tmp_path, capsys):
+    """A summary written before the size mode existed exits 1, names size_mode and leaves the folder as it was."""
+    original = write_run(tmp_path, capsys, "original", ["--seed", "3"])
+    summary_path = summary_of(original)
+    drop_block_key(summary_path, "size_mode")
+    files_before = folder_names(tmp_path)
+    replay = tmp_path / "replay.csv"
+    code, error_text = run_main(["--from-summary", str(summary_path), "--output", str(replay)], capsys)
+    assert code == 1
+    assert "size_mode" in error_text
+    assert folder_names(tmp_path) == files_before
 
 
 def test_a_summary_with_inverted_thresholds_is_rejected_before_the_dialog(tmp_path, capsys, monkeypatch):
@@ -501,7 +635,8 @@ def test_an_impossible_window_opens_the_dialog_then_fails_leaving_the_folder_emp
     chosen_folder = tmp_path / "chosen"
     chosen_folder.mkdir()
     calls = install_dialog(monkeypatch, str(chosen_folder / "out.csv"))
-    code, error_text = run_main(["--input-json", IMPOSSIBLE_TEXT] + IMPOSSIBLE_ARGUMENTS, capsys)
+    arguments = ["--input-json", IMPOSSIBLE_TEXT, "--size-mode", "diameter"]
+    code, error_text = run_main(arguments + IMPOSSIBLE_ARGUMENTS, capsys)
     assert code == 1
     assert "attempts" in error_text
     assert len(calls) == 1
@@ -522,7 +657,7 @@ def test_a_replay_with_the_dialog_uses_the_chosen_path(tmp_path, capsys, monkeyp
 def test_a_cancelled_dialog_exits_non_zero_and_writes_nothing(tmp_path, capsys, monkeypatch):
     """An empty path from the dialog is reported and nothing is written."""
     install_dialog(monkeypatch, "")
-    code, error_text = run_main(["--input-json", SIMPLE_TEXT, "--seed", "1"], capsys)
+    code, error_text = run_main(["--input-json", SIMPLE_TEXT, "--size-mode", "diameter", "--seed", "1"], capsys)
     assert code == 1
     assert "no output file was chosen" in error_text
     assert folder_names(tmp_path) == []
@@ -536,7 +671,7 @@ def test_a_missing_display_exits_non_zero_and_writes_nothing(tmp_path, capsys, m
         raise tkinter.TclError("no display name and no $DISPLAY environment variable")
 
     monkeypatch.setattr(tkinter, "Tk", failing_window)
-    code, error_text = run_main(["--input-json", SIMPLE_TEXT, "--seed", "1"], capsys)
+    code, error_text = run_main(["--input-json", SIMPLE_TEXT, "--size-mode", "diameter", "--seed", "1"], capsys)
     assert code == 1
     assert "no display" in error_text
     assert folder_names(tmp_path) == []
@@ -546,9 +681,8 @@ def test_an_existing_csv_is_reported_before_the_sampling_error(tmp_path, capsys)
     """With an existing CSV and no --overwrite, the already-exists error wins and the bytes stay."""
     existing = tmp_path / "out.csv"
     existing.write_bytes(b"keep me")
-    code, error_text = run_main(
-        ["--input-json", IMPOSSIBLE_TEXT, "--output", str(existing)] + IMPOSSIBLE_ARGUMENTS, capsys
-    )
+    arguments = ["--input-json", IMPOSSIBLE_TEXT, "--size-mode", "diameter", "--output", str(existing)]
+    code, error_text = run_main(arguments + IMPOSSIBLE_ARGUMENTS, capsys)
     assert code == 1
     assert "already exists" in error_text
     assert "attempts" not in error_text
@@ -560,9 +694,8 @@ def test_an_existing_summary_is_reported_before_the_sampling_error(tmp_path, cap
     """With only the summary present, the already-exists error wins, the summary stays and no CSV appears."""
     existing = tmp_path / "out_summary.txt"
     existing.write_bytes(b"keep me")
-    code, error_text = run_main(
-        ["--input-json", IMPOSSIBLE_TEXT, "--output", str(tmp_path / "out.csv")] + IMPOSSIBLE_ARGUMENTS, capsys
-    )
+    arguments = ["--input-json", IMPOSSIBLE_TEXT, "--size-mode", "diameter", "--output", str(tmp_path / "out.csv")]
+    code, error_text = run_main(arguments + IMPOSSIBLE_ARGUMENTS, capsys)
     assert code == 1
     assert "already exists" in error_text
     assert existing.read_bytes() == b"keep me"
@@ -572,11 +705,16 @@ def test_an_existing_summary_is_reported_before_the_sampling_error(tmp_path, cap
 def test_a_folder_at_the_summary_path_is_reported_even_with_overwrite(tmp_path, capsys):
     """A directory at the summary path is reported before generation and no CSV is written."""
     (tmp_path / "out_summary.txt").mkdir()
-    code, error_text = run_main(
-        ["--input-json", IMPOSSIBLE_TEXT, "--output", str(tmp_path / "out.csv"), "--overwrite"]
-        + IMPOSSIBLE_ARGUMENTS,
-        capsys,
-    )
+    arguments = [
+        "--input-json",
+        IMPOSSIBLE_TEXT,
+        "--size-mode",
+        "diameter",
+        "--output",
+        str(tmp_path / "out.csv"),
+        "--overwrite",
+    ]
+    code, error_text = run_main(arguments + IMPOSSIBLE_ARGUMENTS, capsys)
     assert code == 1
     assert "is a folder" in error_text
     assert "attempts" not in error_text
@@ -628,7 +766,8 @@ def test_a_missing_tkinter_asks_for_output_and_writes_nothing(tmp_path, capsys, 
     """Without tkinter and without --output, the run reports one message naming --output and writes nothing."""
     monkeypatch.setitem(sys.modules, "tkinter", None)
     monkeypatch.setitem(sys.modules, "tkinter.filedialog", None)
-    code, error_text = run_main(["--input-json", SIMPLE_TEXT, "--seed", "1"], capsys)
+    arguments = ["--input-json", SIMPLE_TEXT, "--size-mode", "diameter", "--seed", "1"]
+    code, error_text = run_main(arguments, capsys)
     assert code == 1
     assert error_text.startswith("error:")
     assert "--output" in error_text

@@ -38,7 +38,7 @@ def make_generated():
         {"class": "A", "distribution": "gaussian", "N": 12, "mean": 14.0, "stdev": 2.0},
         {"class": "B", "distribution": "gaussian", "N": 8, "mean": 9.0, "stdev": 1.0},
     ]
-    return dataset.generate_dataset(entries, seed=5)
+    return dataset.generate_dataset(entries, size_mode="diameter", seed=5)
 
 
 def save_run(folder, kind, slate, settings):

@@ -124,6 +124,7 @@ def test_step_five_prints_false_when_the_shared_replay_gives_another_dataset(tmp
         entries = entries_module.read_entries(run_example.INPUT_PATH)
         return dataset.generate_dataset(
             entries,
+            size_mode="diameter",
             threshold_lower=run_example.SIEVE_LOWER_UM,
             threshold_upper=run_example.SIEVE_UPPER_UM,
             seed=run_example.SEED + 1,
@@ -280,6 +281,20 @@ def test_guide_command_line_reproduces_the_example_csv(tmp_path, monkeypatch):
     assert finished.returncode == 0, finished.stderr
     example_bytes = (tmp_path / "example" / "example_particles.csv").read_bytes()
     assert (tmp_path / "from_guide.csv").read_bytes() == example_bytes
+
+
+def test_guide_section_six_documents_the_size_mode_and_the_limit_units():
+    """The command-line step documents the required --size-mode, its two values and the units of both limits."""
+    guide_path, guide_text = read_guide()
+    sections = dict(split_steps(guide_text))
+    section = sections[6]
+    assert "--size-mode" in section
+    assert "required" in section
+    assert "diameter" in section
+    assert "volume" in section
+    assert "µm" in section
+    assert "µm³" in section
+    assert "--size-mode diameter" in section
 
 
 def test_guide_explains_input_file_risk_and_worst_case():
