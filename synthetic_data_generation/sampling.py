@@ -1,20 +1,27 @@
-# This file draws the random particle sizes (equivalent diameters in micrometres)
-# for one entry. It builds the entry's distribution (Gaussian, gamma or GEV, the
-# generalised extreme value distribution) from SciPy, draws one size at a time
-# and accepts a size only when it is a finite number above zero and inside the
-# optional sieve window; any other draw is rejected and redrawn. A "sieve" is a pair of size limits (lower and upper,
+# This file draws the random particle sizes for one entry. The run's size mode
+# says what a drawn value is and what the sieve limits are in: an equivalent
+# diameter in micrometres (µm) or a sphere volume in cubic micrometres (µm³). It
+# builds the entry's distribution (Gaussian, gamma or GEV, the generalised
+# extreme value distribution) from SciPy, draws one size at a time and accepts a
+# size only when it is a finite number above zero and inside the optional sieve
+# window; any other draw is rejected and redrawn. A "sieve" is a pair of size limits (lower and upper,
 # both inclusive) that every entry shares. The window truncates each distribution
 # but never changes the count: every entry still yields exactly N sizes. Drawing
 # one size at a time keeps the
 # rule easy to read; speed is not a goal. If the window leaves almost no chance
 # of an accepted size, the loop gives up after a fixed number of consecutive tries
-# and raises SamplingError instead of running forever.
+# and raises SamplingError instead of running forever; that message names the size
+# mode and gives each set limit with its unit.
 
 import math
 
 from scipy import stats
 
 from synthetic_data_generation import entries
+
+# The unit of a drawn value and of the sieve limits, for each size mode: a
+# diameter is in micrometres and a volume in cubic micrometres.
+SIZE_UNITS = {"diameter": "µm", "volume": "µm³"}
 
 
 class SamplingError(RuntimeError):
@@ -63,18 +70,29 @@ def build_distribution(entry):
     raise ValueError(f"unknown distribution {distribution!r}")
 
 
-def describe_window(lower, upper):
-    """Return the sieve window as text for error messages."""
-    return f"lower limit {lower!r}, upper limit {upper!r}"
+def describe_limit(value, unit):
+    """Return one sieve limit as text with its unit, or the word None when the limit is not set."""
+    if value is None:
+        return "None"
+    return f"{value!r} {unit}"
 
 
-def describe_entry(entry, entry_number, lower, upper, max_attempts):
+def describe_window(lower, upper, size_mode):
+    """Return the size mode and the sieve window as text for error messages, each set limit with its unit."""
+    unit = SIZE_UNITS[size_mode]
+    return (
+        f"size mode {size_mode}, lower limit {describe_limit(lower, unit)}, "
+        f"upper limit {describe_limit(upper, unit)}"
+    )
+
+
+def describe_entry(entry, entry_number, lower, upper, max_attempts, size_mode):
     """Return the entry's number, class, distribution, parameters, window and cap as text."""
     parts = [f"entry {entry_number}", f"class {entry['class']!r}", f"distribution {entry['distribution']}"]
     for key, value in entry.items():
         if key not in ("class", "distribution", "N"):
             parts.append(f"{key} {value!r}")
-    parts.append(describe_window(lower, upper))
+    parts.append(describe_window(lower, upper, size_mode))
     parts.append(f"max_attempts {max_attempts}")
     return ", ".join(parts)
 
@@ -88,11 +106,14 @@ def draw_one_value(frozen_distribution, rng, lower, upper, max_attempts):
     return None
 
 
-def draw_entry_values(entry, rng, lower, upper, max_attempts, entry_number):
+def draw_entry_values(entry, rng, lower, upper, max_attempts, entry_number, *, size_mode):
     """Return exactly entry['N'] accepted sizes as Python floats, drawn with the given random generator.
 
-    The attempt cap counts consecutive draws for one particle, so it restarts
-    after each accepted value. Exhausting it raises SamplingError naming the entry.
+    Each size is a diameter in micrometres (µm) or a volume in cubic micrometres
+    (µm³), as size_mode says, and the sieve limits are in that same quantity. The
+    attempt cap counts consecutive draws for one particle, so it restarts after
+    each accepted value. Exhausting it raises SamplingError naming the entry, the
+    size mode and each set limit with its unit.
     """
     frozen_distribution = build_distribution(entry)
     values = []
@@ -101,7 +122,7 @@ def draw_entry_values(entry, rng, lower, upper, max_attempts, entry_number):
         if value is None:
             raise SamplingError(
                 "could not draw a particle size within the attempt cap: "
-                + describe_entry(entry, entry_number, lower, upper, max_attempts)
+                + describe_entry(entry, entry_number, lower, upper, max_attempts, size_mode)
             )
         values.append(value)
     return values
