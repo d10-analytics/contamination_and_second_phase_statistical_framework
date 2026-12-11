@@ -89,6 +89,7 @@ def main(output_folder=DEFAULT_OUTPUT_FOLDER):
     # run can be repeated exactly.
     result = generate_dataset(
         entries,
+        size_mode="diameter",
         threshold_lower=SIEVE_LOWER_UM,
         threshold_upper=SIEVE_UPPER_UM,
         seed=SEED,

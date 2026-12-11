@@ -107,6 +107,7 @@ def main(example_folder=EXAMPLE_FOLDER):
     entries = read_entries(INPUT_PATH)
     dataset = generate_dataset(
         entries,
+        size_mode="diameter",
         threshold_lower=SIEVE_LOWER_UM,
         threshold_upper=SIEVE_UPPER_UM,
         seed=SEED,
@@ -114,6 +115,7 @@ def main(example_folder=EXAMPLE_FOLDER):
     centre_entries = [dict(entry, N=CENTRE_COUNT_FACTOR * entry["N"]) for entry in entries]
     centre_dataset = generate_dataset(
         centre_entries,
+        size_mode="diameter",
         threshold_lower=SIEVE_LOWER_UM,
         threshold_upper=SIEVE_UPPER_UM,
         seed=SEED,

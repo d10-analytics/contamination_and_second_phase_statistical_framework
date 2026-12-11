@@ -31,6 +31,7 @@ END_MARKER = "--- END REPRODUCTION PARAMETERS ---"
 
 # The exact keys of the reproduction block, and of its library versions.
 PARAMETER_KEYS = (
+    "size_mode",
     "entries",
     "threshold_lower",
     "threshold_upper",
@@ -50,6 +51,7 @@ class SummaryParameters:
     """The settings read back from a summary's reproduction block, already checked."""
 
     entries: list
+    size_mode: str
     threshold_lower: object
     threshold_upper: object
     seed: int
@@ -182,6 +184,7 @@ def reproduction_parameters(result):
         # Entries on a result are read-only views; json needs ordinary dictionaries.
         plain_entries.append(dict(entry))
     return {
+        "size_mode": result.size_mode,
         "entries": plain_entries,
         "threshold_lower": result.threshold_lower,
         "threshold_upper": result.threshold_upper,
@@ -213,10 +216,12 @@ def build_summary_text(result, csv_name, summary_name):
     for entry_number, entry in enumerate(result.entries, start=1):
         lines.append(describe_entry_line(entry_number, labels[entry["class"]], entry))
     versions = current_library_versions()
+    unit = sampling.SIZE_UNITS[result.size_mode]
     lines += [
         "",
-        f"Lower threshold: {result.threshold_lower!r}",
-        f"Upper threshold: {result.threshold_upper!r}",
+        f"Size mode: {result.size_mode}",
+        f"Lower threshold: {sampling.describe_limit(result.threshold_lower, unit)}",
+        f"Upper threshold: {sampling.describe_limit(result.threshold_upper, unit)}",
         f"Seed: {result.seed}",
         f"Maximum attempts: {result.max_attempts}",
         f"Shuffle: {result.shuffle}",
@@ -400,6 +405,9 @@ def check_reproduction_parameters(block):
     """Check a reproduction block (already loaded from JSON) and return its settings as SummaryParameters."""
     check_keys(block, PARAMETER_KEYS, "the summary's reproduction parameters")
     checked_entries = entries_module.validate_entries(block["entries"])
+    # The size mode is checked here, in the order the generator checks it, so an
+    # edited value gives the generator's own message.
+    size_mode = dataset.validate_size_mode(block["size_mode"])
     lower, upper = sampling.validate_thresholds(block["threshold_lower"], block["threshold_upper"])
     seed = dataset.validate_seed(block["seed"])
     max_attempts = dataset.validate_max_attempts(block["max_attempts"])
@@ -407,6 +415,7 @@ def check_reproduction_parameters(block):
     versions = check_library_versions(block["library_versions"])
     return SummaryParameters(
         entries=checked_entries,
+        size_mode=size_mode,
         threshold_lower=lower,
         threshold_upper=upper,
         seed=seed,
@@ -426,6 +435,7 @@ def generate_from_parameters(parameters):
     """Generate the dataset that checked SummaryParameters describe."""
     return dataset.generate_dataset(
         parameters.entries,
+        size_mode=parameters.size_mode,
         threshold_lower=parameters.threshold_lower,
         threshold_upper=parameters.threshold_upper,
         seed=parameters.seed,
