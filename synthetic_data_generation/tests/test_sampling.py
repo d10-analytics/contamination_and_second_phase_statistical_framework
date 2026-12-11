@@ -2,6 +2,9 @@
 # seeds (a seed makes the random generator repeat the same numbers every run) and
 # tolerances wide enough to be stable but narrow enough to fail when a parameter
 # is misread, for example a gamma scale used as a rate or a flipped GEV sign.
+# The values are drawn in diameter mode, so a size is an equivalent diameter in
+# micrometres; volume mode draws the same numbers and only the error text, which
+# names the size mode and the limits' unit, differs.
 # The sieve window and the threshold checks are called directly, because
 # sampling alone can never land exactly on a limit.
 
@@ -31,10 +34,10 @@ def make_gev(shape, loc, scale, count):
     return {"class": "A", "distribution": "gev", "N": count, "shape": shape, "loc": loc, "scale": scale}
 
 
-def draw(entry, seed, lower=None, upper=None, cap=DEFAULT_CAP):
+def draw(entry, seed, lower=None, upper=None, cap=DEFAULT_CAP, size_mode="diameter"):
     """Draw an entry's values with a generator built from a fixed seed."""
     rng = numpy.random.default_rng(seed)
-    return sampling.draw_entry_values(entry, rng, lower, upper, cap, 1)
+    return sampling.draw_entry_values(entry, rng, lower, upper, cap, 1, size_mode=size_mode)
 
 
 def test_values_are_python_floats_finite_and_exactly_n():
@@ -144,9 +147,11 @@ def test_unreachable_window_raises_sampling_error_naming_the_entry():
     entry = make_gaussian(10, 1, 3)
     rng = numpy.random.default_rng(17)
     with pytest.raises(sampling.SamplingError) as caught:
-        sampling.draw_entry_values(entry, rng, 500, 600, 50, 7)
+        sampling.draw_entry_values(entry, rng, 500.0, 600.0, 50, 7, size_mode="volume")
     message = str(caught.value)
-    for part in ("entry 7", "gaussian", "'A'", "mean 10", "stdev 1", "500", "600", "50"):
+    for part in ("entry 7", "gaussian", "'A'", "mean 10", "stdev 1", "50"):
+        assert part in message, part
+    for part in ("size mode volume", "lower limit 500.0 µm³", "upper limit 600.0 µm³"):
         assert part in message, part
 
 
@@ -185,8 +190,12 @@ def test_sampling_error_names_the_attempt_cap():
     entry = make_gaussian(10, 1, 3)
     rng = numpy.random.default_rng(17)
     with pytest.raises(sampling.SamplingError) as caught:
-        sampling.draw_entry_values(entry, rng, 500, 600, 50, 7)
-    assert "max_attempts 50" in str(caught.value)
+        sampling.draw_entry_values(entry, rng, 500.0, 600.0, 50, 7, size_mode="diameter")
+    message = str(caught.value)
+    assert "max_attempts 50" in message
+    for part in ("size mode diameter", "lower limit 500.0 µm", "upper limit 600.0 µm"):
+        assert part in message, part
+    assert "µm³" not in message
 
 
 def test_exact_zero_draws_from_a_valid_gamma_are_redrawn():

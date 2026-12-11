@@ -1,6 +1,6 @@
 # Synthetic particle measurement generator
 
-This tool makes made-up (synthetic) particle measurements, such as the diameters of powder particles in several classes, for trying out the statistical framework. It writes two files: a CSV (a plain table of numbers that Excel and other programs open) and a text summary that records every setting, so the same CSV can be recreated exactly. The steps below assume you have never used Python. Commands are typed into a terminal (a window where you type commands); they are written for Linux and macOS.
+This tool makes made-up (synthetic) particle measurements, such as the sizes of powder particles in several classes, drawn as equivalent diameters or as sphere volumes, for trying out the statistical framework. It writes two files: a CSV (a plain table of numbers that Excel and other programs open) and a text summary that records every setting, so the same CSV can be recreated exactly. The steps below assume you have never used Python. Commands are typed into a terminal (a window where you type commands); they are written for Linux and macOS.
 
 ## 1. Check that Python 3.10 or newer is installed
 
@@ -57,10 +57,10 @@ Running the example again replaces these files. The example always uses the same
 
 - `class`: the name of the particle class, copied unchanged into the CSV column `feature_label`.
 - `distribution`: the kind of random draw: `gamma`, `gaussian` or `gev`.
-- `N`: the count for this class: exactly how many particles are generated for it and written to the CSV. Sieve limits never change this number; they only truncate the distribution the diameters are drawn from.
+- `N`: the count for this class: exactly how many particles are generated for it and written to the CSV. Sieve limits never change this number; they only truncate the distribution the drawn sizes come from.
 - Gaussian: `mean` and `stdev` (spread). Gamma: `shape` and `scale`. GEV: `shape`, `loc` (location) and `scale`.
 
-The example has three entries, in this order: `corrosion pits` (gev), `oxide` (gaussian) and `inclusion` (gev). The sieve limits (the smallest and largest diameter allowed; a draw outside them is rejected and redrawn, so each class still has exactly `N` particles but follows its distribution truncated to that window) and the seed are set in `synthetic_data_generation/example/run_example.py`.
+The example has three entries, in this order: `corrosion pits` (gev), `oxide` (gaussian) and `inclusion` (gev). The sieve limits (the smallest and largest size allowed; a draw outside them is rejected and redrawn, so each class still has exactly `N` particles but follows its distribution truncated to that window) and the seed are set in `synthetic_data_generation/example/run_example.py`, which also sets the size mode.
 
 ## 5. Open the plot
 
@@ -68,10 +68,12 @@ Open `synthetic_data_generation/example/output/example_particles_plot.png` with 
 
 ## 6. The command-line form
 
-The same kind of run can be started from the terminal with your own input file. This line uses the example's own input file, seed and sieve limits (10 and 120 micrometres), so the CSV it writes is byte for byte the same as the example's CSV. It writes into your home folder:
+The same kind of run can be started from the terminal with your own input file. It needs `--size-mode`, which says what the numbers in the input file and the sieve limits describe: `--size-mode diameter` for equivalent diameters in µm, or `--size-mode volume` for sphere volumes in µm³. The mode is required whenever you give `--input-file` or `--input-json`; a run that repeats a summary with `--from-summary` already knows its mode from that summary. A missing or misspelt value stops the command before it reads anything or asks where to save.
+
+This line uses the example's own input file, diameter mode, seed and sieve limits (10 and 120 micrometres), so the CSV it writes is byte for byte the same as the example's CSV. It writes into your home folder:
 
 ```
-python3 -m synthetic_data_generation --input-file synthetic_data_generation/example/example_input.jsonl --seed 20261029 --threshold-lower 10 --threshold-upper 120 --output ~/synthetic_particles.csv
+python3 -m synthetic_data_generation --input-file synthetic_data_generation/example/example_input.jsonl --size-mode diameter --seed 20261029 --threshold-lower 10 --threshold-upper 120 --output ~/synthetic_particles.csv
 ```
 
 It writes `~/synthetic_particles.csv` and `~/synthetic_particles_summary.txt`. A second run refuses to replace existing files unless you add `--overwrite`. To recreate an earlier run exactly, use `--from-summary` with the summary file.

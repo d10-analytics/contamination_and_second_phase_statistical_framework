@@ -61,7 +61,7 @@ def make_generated(counts=(3, 2), seed=5):
         {"class": "A", "distribution": "gaussian", "N": counts[0], "mean": 20.0, "stdev": 2.0},
         {"class": "B", "distribution": "gaussian", "N": counts[1], "mean": 12.0, "stdev": 1.0},
     ]
-    return dataset.generate_dataset(entries, seed=seed)
+    return dataset.generate_dataset(entries, size_mode="diameter", seed=seed)
 
 
 def row_key(row):

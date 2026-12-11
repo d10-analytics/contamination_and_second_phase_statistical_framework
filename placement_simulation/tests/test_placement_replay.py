@@ -1,11 +1,13 @@
 # This file checks replaying a saved placement run from its summary. A run is
 # placed and saved, then replayed, and the replayed placements text must equal
 # the saved placements file byte for byte, for a CSV input and a generator
-# input, in random and in centre placement. It also checks every refusal: a
-# changed CSV (refused before any coverage line), a generator result edited
-# after it was placed, a moved CSV that is given by path, an extra settings
-# key, an edited mode, an unknown input kind, and the one warning per library
-# when the summary records other library versions. Runs use 20 particles.
+# input, in random and in centre placement; a generator input is also replayed
+# in volume size mode. It also checks every refusal: a changed CSV (refused
+# before any coverage line), a generator result edited after it was placed, a
+# generator summary without a size mode, a moved CSV that is given by path, an
+# extra settings key, an edited mode, an unknown input kind, and the one
+# warning per library when the summary records other library versions. Runs
+# use 20 particles.
 
 import dataclasses
 import json
@@ -24,13 +26,13 @@ MODE_SETTINGS = [RANDOM_SETTINGS, CENTRE_SETTINGS]
 KINDS = ["csv", "generator"]
 
 
-def make_generated():
-    """Return a seeded generator result of 20 particles in two classes."""
+def make_generated(size_mode="diameter"):
+    """Return a seeded generator result of 20 particles in two classes, drawn as the given size mode."""
     entries = [
         {"class": "A", "distribution": "gaussian", "N": 12, "mean": 14.0, "stdev": 2.0},
         {"class": "B", "distribution": "gaussian", "N": 8, "mean": 9.0, "stdev": 1.0},
     ]
-    return dataset.generate_dataset(entries, seed=5)
+    return dataset.generate_dataset(entries, size_mode=size_mode, seed=5)
 
 
 def place_with(particles, settings):
@@ -90,6 +92,32 @@ def test_replay_equals_the_saved_placements_byte_for_byte(tmp_path):
             saved_text = placements_path.read_text(encoding="utf-8")
             assert saving.serialize_placements(replayed) == saved_text, (kind, settings["mode"])
             assert any(row.placed for row in replayed.rows), (kind, settings["mode"])
+
+
+def test_a_volume_generator_result_is_saved_and_replayed_in_both_placement_modes(tmp_path):
+    """A volume run placed from a generator result replays to the saved placements text, in random and centre modes."""
+    for settings in MODE_SETTINGS:
+        folder = tmp_path / settings["mode"]
+        folder.mkdir()
+        result = make_generated(size_mode="volume")
+        placed = place_with(result, settings)
+        placements_path, summary_path = write_placement_outputs(placed, folder / "run")
+        block = outputs.load_block(summary_path.read_text(encoding="utf-8"))
+        assert block["input"]["generator_parameters"]["size_mode"] == "volume"
+        replayed = replay_placement(summary_path)
+        assert saving.serialize_placements(replayed) == placements_path.read_text(encoding="utf-8")
+
+
+def remove_size_mode(block):
+    """Remove the size mode from the recorded generator parameters."""
+    del block["input"]["generator_parameters"]["size_mode"]
+
+
+def test_a_generator_summary_without_a_size_mode_is_refused(tmp_path):
+    """Removing the size mode from the recorded generator settings makes the replay refuse with the missing key."""
+    summary_path, _, _ = save_run(tmp_path, "generator", RANDOM_SETTINGS)
+    edit_summary(summary_path, remove_size_mode)
+    assert "missing the key 'size_mode'" in refusal(summary_path)
 
 
 def test_a_changed_csv_digit_is_refused_before_any_coverage_line(tmp_path, capsys):

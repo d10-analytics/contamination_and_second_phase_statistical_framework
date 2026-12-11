@@ -1,8 +1,11 @@
 # This file turns the user's description of particle classes (the "entries")
 # into a checked list of plain dictionaries. An entry says which class a
-# particle belongs to, which distribution its diameters follow, how many
-# particles to keep and the distribution's parameters. The text can be one JSON
-# array, one JSON object, or JSONL (one JSON object per line). Every check lives
+# particle belongs to, which distribution its sizes follow, how many particles
+# to keep and the distribution's parameters. The parameters describe the
+# quantity the run's size mode names: diameters in micrometres (µm) or volumes in
+# cubic micrometres (µm³), and the entries themselves never name that mode. The
+# text can be one JSON array, one JSON object, or JSONL (one JSON object per
+# line). Every check lives
 # in one function, validate_entries, so text input, file input and a Python list
 # are all judged by exactly the same rules. An ordinary problem with the input
 # (a wrong key, a bad value, broken JSON) is reported as a ValueError whose

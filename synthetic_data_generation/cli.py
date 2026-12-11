@@ -3,8 +3,9 @@
 # particles and writes the two files. The order matters: a typo in the input or
 # a settings mistake is reported before a save dialog ever opens, and a
 # destination that cannot be written is reported before any drawing starts.
-# Every generation setting defaults to None here so that the real defaults live
-# in one place only (dataset.py); a None setting takes the constant from there.
+# Every generation setting that has a default keeps None here so that the real
+# defaults live in one place only (dataset.py); a None setting takes the constant
+# from there. The size mode has no default, so a run must name it.
 # The tkinter toolkit is imported only inside choose_output_path, so a run that
 # is given --output never loads it.
 
@@ -25,6 +26,7 @@ PROGRAM_NAME = "python -m synthetic_data_generation"
 GENERATION_FLAGS = (
     ("input_json", "--input-json"),
     ("input_file", "--input-file"),
+    ("size_mode", "--size-mode"),
     ("seed", "--seed"),
     ("max_attempts", "--max-attempts"),
     ("threshold_lower", "--threshold-lower"),
@@ -43,10 +45,29 @@ def build_parser():
     sources.add_argument("--input-json", default=None, help="entries as JSON or JSONL text")
     sources.add_argument("--input-file", default=None, help="path of a JSON or JSONL file of entries")
     sources.add_argument("--from-summary", default=None, help="path of a summary file to repeat exactly")
+    parser.add_argument(
+        "--size-mode",
+        choices=dataset.VALID_SIZE_MODES,
+        default=None,
+        help="what the drawn sizes and the sieve limits are: 'diameter' for equivalent diameters in micrometres (um), "
+        "or 'volume' for sphere volumes in cubic micrometres (cubic um); required with an input",
+    )
     parser.add_argument("--seed", type=int, default=None, help="whole number that makes the run repeatable")
     parser.add_argument("--max-attempts", type=int, default=None, help="redraw limit for each particle")
-    parser.add_argument("--threshold-lower", type=float, default=None, help="smallest diameter allowed (um); truncates the distributions, the counts N are unchanged")
-    parser.add_argument("--threshold-upper", type=float, default=None, help="largest diameter allowed (um); truncates the distributions, the counts N are unchanged")
+    parser.add_argument(
+        "--threshold-lower",
+        type=float,
+        default=None,
+        help="smallest size allowed, a diameter (um) with --size-mode diameter or a volume (cubic um) with "
+        "--size-mode volume; truncates the distributions, the counts N are unchanged",
+    )
+    parser.add_argument(
+        "--threshold-upper",
+        type=float,
+        default=None,
+        help="largest size allowed, a diameter (um) with --size-mode diameter or a volume (cubic um) with "
+        "--size-mode volume; truncates the distributions, the counts N are unchanged",
+    )
     parser.add_argument("--shuffle", action="store_true", default=None, help="shuffle the rows")
     parser.add_argument("--output", default=None, help="path of the measurements CSV; asked for when omitted")
     parser.add_argument("--overwrite", action="store_true", help="replace existing output files")
@@ -60,6 +81,18 @@ def reject_generation_flags_with_summary(parser, args):
     for attribute, flag in GENERATION_FLAGS:
         if getattr(args, attribute) is not None:
             parser.error(f"{flag} cannot be combined with --from-summary; the summary already holds every setting")
+
+
+def require_size_mode(parser, args):
+    """Stop with a usage error when an input is given without --size-mode, before the input is read."""
+    if args.input_json is None and args.input_file is None:
+        return
+    if args.size_mode is not None:
+        return
+    parser.error(
+        "--size-mode is required with --input-json or --input-file; "
+        "pass --size-mode diameter or --size-mode volume"
+    )
 
 
 def choose_output_path():
@@ -123,6 +156,7 @@ def check_input(args):
     )
     return {
         "entries": entries,
+        "size_mode": args.size_mode,
         "seed": seed,
         "max_attempts": max_attempts,
         "threshold_lower": threshold_lower,
@@ -135,6 +169,7 @@ def make_result(args, settings):
     """Generate a new run's dataset and record an input file's absolute path as its source."""
     result = dataset.generate_dataset(
         settings["entries"],
+        size_mode=settings["size_mode"],
         threshold_lower=settings["threshold_lower"],
         threshold_upper=settings["threshold_upper"],
         seed=settings["seed"],
@@ -173,6 +208,7 @@ def main(argv=None):
     try:
         args = parser.parse_args(argv)
         reject_generation_flags_with_summary(parser, args)
+        require_size_mode(parser, args)
     except SystemExit as stop:
         return stop.code if isinstance(stop.code, int) else 2
     try:

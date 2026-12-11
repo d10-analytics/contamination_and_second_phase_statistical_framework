@@ -29,13 +29,20 @@ def gaussian(class_name, count=4):
 
 
 def make_result(
-    entry_list=None, input_source=None, threshold_lower=None, threshold_upper=None, max_attempts=100_000, shuffle=False
+    entry_list=None,
+    input_source=None,
+    threshold_lower=None,
+    threshold_upper=None,
+    max_attempts=100_000,
+    shuffle=False,
+    size_mode="diameter",
 ):
-    """Return a small seeded dataset result, optionally with another input source."""
+    """Return a small seeded dataset result, optionally with another input source, size mode or limits."""
     if entry_list is None:
         entry_list = [gaussian("A"), gaussian('say "hi", ok'), gaussian("A", 2)]
     result = dataset.generate_dataset(
         entry_list,
+        size_mode=size_mode,
         threshold_lower=threshold_lower,
         threshold_upper=threshold_upper,
         seed=11,
@@ -126,8 +133,8 @@ def test_summary_readable_part_lists_inputs_entries_classes_and_file_names(tmp_p
     assert "C1  entry 1  A  gaussian  N=4  mean=50.0  stdev=3.0" in readable
     assert 'C2  entry 2  say "hi", ok  gaussian' in readable
     assert "C1  entry 3  A  gaussian  N=2" in readable
-    assert "Lower threshold: 40.0" in readable
-    assert "Upper threshold: 60.0" in readable
+    assert "Lower threshold: 40.0 µm" in readable
+    assert "Upper threshold: 60.0 µm" in readable
     assert "Seed: 11" in readable
     assert "Maximum attempts: 500" in readable
     assert "Shuffle: True" in readable
@@ -142,10 +149,43 @@ def test_summary_readable_part_lists_inputs_entries_classes_and_file_names(tmp_p
             assert re.match(r"C\d+  ", line)
 
 
+def test_summary_lines_show_the_mode_and_each_set_limit_with_its_unit(tmp_path):
+    """Both modes name the mode and each set limit with its unit; unset limits stay bare, the block and CSV stay plain."""
+    cases = [
+        ("diameter", "Lower threshold: 40.0 µm", "Upper threshold: 60.0 µm"),
+        ("volume", "Lower threshold: 40.0 µm³", "Upper threshold: 60.0 µm³"),
+    ]
+    for size_mode, lower_line, upper_line in cases:
+        folder = tmp_path / size_mode
+        folder.mkdir()
+        result = make_result(size_mode=size_mode, threshold_lower=40.0, threshold_upper=60.0)
+        outputs.write_outputs(result, folder / "run.csv")
+        text = summary_text_of(folder / "run.csv")
+        readable_lines = text.split(MARKER_NAME)[0].split("\n")
+        assert f"Size mode: {size_mode}" in readable_lines, size_mode
+        assert lower_line in readable_lines, size_mode
+        assert upper_line in readable_lines, size_mode
+        lines = text.split("\n")
+        start = lines.index(MARKER_NAME)
+        end = lines.index("--- END REPRODUCTION PARAMETERS ---")
+        block = json.loads("\n".join(lines[start + 1 : end]))
+        assert block["threshold_lower"] == 40.0
+        assert block["threshold_upper"] == 60.0
+        assert isinstance(block["threshold_lower"], float)
+        assert isinstance(block["threshold_upper"], float)
+        assert "µm" not in (folder / "run.csv").read_text(encoding="utf-8")
+    unset = make_result(size_mode="volume")
+    outputs.write_outputs(unset, tmp_path / "unset.csv")
+    unset_lines = summary_text_of(tmp_path / "unset.csv").split(MARKER_NAME)[0].split("\n")
+    assert "Size mode: volume" in unset_lines
+    assert "Lower threshold: None" in unset_lines
+    assert "Upper threshold: None" in unset_lines
+
+
 def test_summary_inputs_line_for_text_and_for_a_file_path(tmp_path):
     """Entries given as text say so; a recorded path appears as its repr."""
     text_entries = json.dumps([gaussian("A")])
-    text_result = dataset.generate_dataset(text_entries, seed=1)
+    text_result = dataset.generate_dataset(text_entries, size_mode="diameter", seed=1)
     outputs.write_outputs(text_result, tmp_path / "text.csv")
     assert "Inputs: entries given as text" in summary_text_of(tmp_path / "text.csv")
     path_result = make_result(input_source="data/in.json")
@@ -154,7 +194,7 @@ def test_summary_inputs_line_for_text_and_for_a_file_path(tmp_path):
 
 
 def test_reproduction_block_has_exactly_the_documented_keys(tmp_path):
-    """One marker pair holds a JSON object with the seven keys and no format version."""
+    """One marker pair holds a JSON object with the eight keys, the size mode included, and no format version."""
     result = make_result()
     outputs.write_outputs(result, tmp_path / "run.csv")
     text = summary_text_of(tmp_path / "run.csv")
@@ -165,8 +205,19 @@ def test_reproduction_block_has_exactly_the_documented_keys(tmp_path):
     end = lines.index("--- END REPRODUCTION PARAMETERS ---")
     block = json.loads("\n".join(lines[start + 1 : end]))
     assert sorted(block) == sorted(
-        ["entries", "threshold_lower", "threshold_upper", "seed", "max_attempts", "shuffle", "library_versions"]
+        [
+            "size_mode",
+            "entries",
+            "threshold_lower",
+            "threshold_upper",
+            "seed",
+            "max_attempts",
+            "shuffle",
+            "library_versions",
+        ]
     )
+    assert "size_mode" in outputs.PARAMETER_KEYS
+    assert block["size_mode"] == result.size_mode == "diameter"
     assert sorted(block["library_versions"]) == ["numpy", "python", "scipy"]
 
 
@@ -176,12 +227,14 @@ def test_read_summary_returns_entries_equal_to_the_results_and_accepted_by_gener
     outputs.write_outputs(result, tmp_path / "run.csv")
     parameters = outputs.read_summary(tmp_path / "run_summary.txt")
     assert parameters.entries == list(result.entries)
+    assert parameters.size_mode == "diameter"
     assert parameters.threshold_lower == 40.0
     assert parameters.threshold_upper is None
     assert parameters.seed == 11
     assert parameters.shuffle is True
     again = dataset.generate_dataset(
         parameters.entries,
+        size_mode=parameters.size_mode,
         threshold_lower=parameters.threshold_lower,
         seed=parameters.seed,
         shuffle=parameters.shuffle,
@@ -223,6 +276,27 @@ def test_replay_of_a_shuffled_thresholded_run_with_a_repeated_class_is_byte_iden
     outputs.write_outputs(original, tmp_path / "run.csv")
     replayed = outputs.replay_summary(tmp_path / "run_summary.txt")
     assert outputs.serialize_csv(replayed).encode("utf-8") == (tmp_path / "run.csv").read_bytes()
+
+
+def test_replay_of_a_shuffled_volume_run_with_volume_limits_is_byte_identical(tmp_path):
+    """A shuffled volume run whose limits are volumes replays from its summary alone to the same CSV bytes."""
+    original = make_result(size_mode="volume", threshold_lower=40.0, threshold_upper=60.0, shuffle=True)
+    outputs.write_outputs(original, tmp_path / "run.csv")
+    assert "Size mode: volume" in summary_text_of(tmp_path / "run.csv").split(MARKER_NAME)[0]
+    replayed = outputs.replay_summary(tmp_path / "run_summary.txt")
+    assert replayed.size_mode == "volume"
+    assert outputs.serialize_csv(replayed).encode("utf-8") == (tmp_path / "run.csv").read_bytes()
+
+
+def test_a_summary_without_a_size_mode_is_refused_with_the_exact_missing_key_message(tmp_path):
+    """A summary without a size mode is refused with the missing-key message and no hint about the value to add."""
+    outputs.write_outputs(make_result(), tmp_path / "run.csv")
+    summary_path = tmp_path / "run_summary.txt"
+    edit_block(summary_path, drop_key("size_mode"))
+    with pytest.raises(ValueError) as refused:
+        outputs.read_summary(summary_path)
+    assert str(refused.value) == "the summary's reproduction parameters is missing the key 'size_mode'"
+    assert "diameter" not in str(refused.value)
 
 
 def test_replay_warns_on_stderr_for_another_library_version_and_keeps_the_bytes(tmp_path, capsys):
@@ -513,11 +587,18 @@ def test_every_setting_round_trips_and_replays_for_all_distributions(tmp_path):
         {"class": 'Ä, "x"', "distribution": "gaussian", "N": 5, "mean": 30, "stdev": 7.0},
     ]
     result = dataset.generate_dataset(
-        entry_list, threshold_lower=0.5, threshold_upper=60, seed=2**63 + 5, max_attempts=777, shuffle=True
+        entry_list,
+        size_mode="diameter",
+        threshold_lower=0.5,
+        threshold_upper=60,
+        seed=2**63 + 5,
+        max_attempts=777,
+        shuffle=True,
     )
     outputs.write_outputs(result, tmp_path / "run.csv")
     parameters = outputs.read_summary(tmp_path / "run_summary.txt")
     assert parameters.entries == list(result.entries)
+    assert parameters.size_mode == "diameter"
     assert parameters.threshold_lower == 0.5
     assert parameters.threshold_upper == 60.0
     assert parameters.seed == 2**63 + 5
@@ -545,6 +626,7 @@ def message_from_generate(entry_list, settings):
     with pytest.raises(ValueError) as refused:
         dataset.generate_dataset(
             entry_list,
+            size_mode=settings["size_mode"],
             threshold_lower=settings["threshold_lower"],
             threshold_upper=settings["threshold_upper"],
             seed=settings["seed"],
@@ -569,9 +651,17 @@ def test_read_summary_refusals_match_generate_dataset_messages_exactly(tmp_path)
         ([good_entry], {"seed": True}),
         ([good_entry], {"max_attempts": 0}),
         ([good_entry], {"shuffle": "yes"}),
+        ([good_entry], {"size_mode": "Volume"}),
     ]
     for entry_list, changes in cases:
-        settings = {"threshold_lower": None, "threshold_upper": None, "seed": 11, "max_attempts": 100_000, "shuffle": False}
+        settings = {
+            "threshold_lower": None,
+            "threshold_upper": None,
+            "seed": 11,
+            "max_attempts": 100_000,
+            "shuffle": False,
+            "size_mode": "diameter",
+        }
         settings.update(changes)
         summary_path.write_text(original, encoding="utf-8")
         edit_block(summary_path, set_value("entries", entry_list))
